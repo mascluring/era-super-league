@@ -2,11 +2,48 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState, Fragment } from 'react';
 import { ArrowDown, ArrowUp, Crown, Medal, RefreshCw, Search, Trophy, Users, Zap, BarChart3, Sparkles, X, ChevronDown, ChevronUp, TrendingUp, Calendar } from 'lucide-react';
+import { getPlayerBreakdownRows } from '@/lib/player-points';
+import { calculateLeagueOwnership, getPlayerOwnershipMap, type PlayerOwnershipStats } from '@/lib/league-analytics';
 
 const fmt=(n:number)=>new Intl.NumberFormat('id-ID').format(n);
 const initials=(name:string)=>name.split(' ').filter(Boolean).map(x=>x[0]).slice(0,2).join('').toUpperCase();
 type Row={entry:number;entry_name:string;player_name:string;rank:number;last_rank:number;total:number;event_total:number};
-type PickPlayer={id:number;name:string;elementType:number;teamCode:number;teamShortName:string;jerseyUrl:string;position:number;multiplier:number;isCaptain:boolean;isVice:boolean;points:number;rawPoints:number;minutes:number;goals_scored:number;assists:number;saves:number;clean_sheets:number;bonus:number;yellow_cards:number;red_cards:number;own_goals:number};
+type PickPlayer={
+  id:number;
+  name:string;
+  fullName?:string;
+  elementType:number;
+  positionName?:string;
+  teamCode:number;
+  teamShortName:string;
+  teamName?:string;
+  jerseyUrl:string;
+  position:number;
+  multiplier:number;
+  isCaptain:boolean;
+  isVice:boolean;
+  points:number;
+  rawPoints:number;
+  minutes:number;
+  total_points?:number;
+  goals_scored:number;
+  assists:number;
+  saves:number;
+  clean_sheets:number;
+  goals_conceded?:number;
+  own_goals:number;
+  penalties_saved?:number;
+  penalties_missed?:number;
+  yellow_cards:number;
+  red_cards:number;
+  bonus:number;
+  bps?:number;
+  defensive_contribution?:number;
+  defensive_contribution_value?:number;
+  defensive_contribution_points?:number;
+  explain?:any[];
+  breakdown?:any;
+};
 type Detail={
   entry:number;
   captainName:string;
@@ -38,14 +75,25 @@ export default function Home(){
 
  const load=async(p=page)=>{setLoading(true);setError('');try{
     const [r1, r2] = await Promise.all([
-      fetch(`/api/league-picks?page=${p}`,{cache:'no-store'}),
-      fetch('/api/analytics',{cache:'no-store'})
+      fetch(`/api/league-picks?page=${p}`,{cache:'no-store'}).catch(()=>null),
+      fetch('/api/analytics',{cache:'no-store'}).catch(()=>null)
     ]);
-    const json1 = await r1.json().catch(()=>null);
-    const json2 = await r2.json().catch(()=>null);
-    if(!r1.ok||!json1?.ok)throw new Error(json1?.error||`API error ${r1.status}`);
-    setData(json1);
-    setAnalytics(json2);
+    const json1 = r1?.ok ? await r1.json().catch(()=>null) : null;
+    const json2 = r2?.ok ? await r2.json().catch(()=>null) : null;
+
+    let leagueData = json1;
+    if (!json1?.ok) {
+      // Graceful fallback to basic league standings if picks API is temporarily unavailable
+      const fb = await fetch(`/api/league?page=${p}`, { cache: 'no-store' }).catch(() => null);
+      const fbJson = fb?.ok ? await fb.json().catch(() => null) : null;
+      if (fbJson?.ok) {
+        leagueData = fbJson;
+      } else {
+        throw new Error(json1?.error || fbJson?.error || `Data FPL tidak dapat dimuat (${r1?.status || 500})`);
+      }
+    }
+    setData(leagueData);
+    if (json2?.ok) setAnalytics(json2);
   }catch(e:any){setError(e?.message||'Data FPL tidak dapat dimuat');setData(null)}finally{setLoading(false)}};
  useEffect(()=>{load(page)},[page]);
  const movementReady=(data?.current??1)>=2;
@@ -56,6 +104,17 @@ export default function Home(){
  const riser = analytics?.biggestRiser;
  const faller = analytics?.biggestFaller;
  const top10=(data?.standings??[]).slice(0,10);
+ const totalManagers = data?.league?.total_entries ?? data?.standings?.length ?? (data?.details ? Object.keys(data.details).length : 29);
+
+ const ownershipMap = useMemo(() => {
+   if (!data?.details) return new Map<number, PlayerOwnershipStats>();
+   const managers = Object.values(data.details).map((d) => ({
+     entry: d.entry,
+     picks: d.picksList || []
+   }));
+   const stats = calculateLeagueOwnership(managers);
+   return getPlayerOwnershipMap(stats);
+ }, [data?.details]);
 
  const toggleExpand = (entryId: number) => {
    setExpandedEntry(prev => prev === entryId ? null : entryId);
@@ -64,7 +123,7 @@ export default function Home(){
  return <main>
   <section className="hero"><div className="hero-orb orb-one"/><div className="hero-orb orb-two"/><div className="container hero-inner">
    <div className="hero-top"><div className="brand-pill"><Trophy size={15}/> FANTASY PREMIER LEAGUE</div><div className="id-pill">LEAGUE ID <b>134820</b></div></div>
-   <div className="hero-copy"><div className="eyebrow">2026 / 27 • CLASSIC LEAGUE • V6.2</div><h1>ERA <span>SUPER</span> LEAGUE</h1><p>Command center untuk memantau klasemen, momentum ranking, performa Gameweek, dan manager terbaik dalam satu dashboard.</p></div>
+   <div className="hero-copy"><div className="eyebrow">2026 / 27 • CLASSIC LEAGUE • V6.4</div><h1>ERA <span>SUPER</span> LEAGUE</h1><p>Command center untuk memantau klasemen, momentum ranking, performa Gameweek, dan manager terbaik dalam satu dashboard.</p></div>
    <div className="hero-meta"><span><i/> Live FPL Data</span><span>Gameweek {data?.current??'—'}</span><span>FPL API • retry 3x</span></div>
   </div></section>
   <div className="container page-shell">
@@ -201,9 +260,9 @@ export default function Home(){
 
                  {/* LAPANGAN HIJAU PITCH VIEW */}
                  {viewMode === 'pitch' ? (
-                   <PitchView detail={detail} picksList={detail?.picksList || []} onPlayerClick={(p) => setSelectedPlayer(p)} />
+                   <PitchView detail={detail} picksList={detail?.picksList || []} onPlayerClick={(p) => setSelectedPlayer(p)} ownershipMap={ownershipMap} />
                  ) : (
-                   <ListView picksList={detail?.picksList || []} />
+                   <ListView picksList={detail?.picksList || []} onPlayerClick={(p) => setSelectedPlayer(p)} ownershipMap={ownershipMap} />
                  )}
                </div>
              </td>
@@ -216,24 +275,15 @@ export default function Home(){
     </table></div>
     <div className="pager"><span>Halaman <b>{page}</b>{data?.hasNext?' • lanjut untuk melihat 50 berikutnya':''}</span><div><button disabled={page===1||loading} onClick={()=>setPage(p=>Math.max(1,p-1))}>← Prev</button><button disabled={!data?.hasNext||loading} onClick={()=>setPage(p=>p+1)}>Next →</button><button className="refresh" onClick={()=>load(page)} disabled={loading}><RefreshCw size={14} className={loading?'spin':''}/> Refresh</button></div></div>
    </section>
-   <div className="v3-note"><Sparkles size={16}/><div><b>V6.0 Interactive Pitch View</b><span>Formasi dapat diklik langsung untuk membuka visual pitch view lapangan dan perhitungan poin real-time.</span></div></div>
-   <footer>ERA SUPER LEAGUE • V6.0 Dashboard • League ID 134820 • Data from Fantasy Premier League</footer>
+   <div className="v3-note"><Sparkles size={16}/><div><b>V6.4 Interactive Pitch View, Ownership Radar &amp; Performance Insights</b><span>Formasi dapat diklik langsung untuk membuka visual pitch view lapangan dan perhitungan poin real-time.</span></div></div>
+   <footer>ERA SUPER LEAGUE • V6.4 Dashboard • League ID 134820 • Data from Fantasy Premier League</footer>
   </div>
+  {selectedPlayer && <PlayerPopup player={selectedPlayer} onClose={closePlayerPopup} ownershipStat={ownershipMap.get(selectedPlayer.id)} totalManagers={totalManagers} />}
  </main>
 }
 
-function StatRow({ label, value, points }: { label: string; value: number; points: number }) {
-  return (
-    <div className="grid grid-cols-3 gap-2 items-center">
-      <div className="text-slate-200">{label}</div>
-      <div className="text-center font-bold text-white">{value}</div>
-      <div className="text-right font-bold text-emerald-400">{points} pts</div>
-    </div>
-  );
-}
-
 // Komponen Pitch View Lapangan Hijau persis seperti gambar FPL
-function PitchView({ detail, picksList, onPlayerClick }: { detail?: Detail; picksList: PickPlayer[]; onPlayerClick: (p: PickPlayer) => void }) {
+function PitchView({ detail, picksList, onPlayerClick, ownershipMap }: { detail?: Detail; picksList: PickPlayer[]; onPlayerClick: (p: PickPlayer) => void; ownershipMap?: Map<number, PlayerOwnershipStats> }) {
   const starters = picksList.filter(p => p.position <= 11);
   const bench = picksList.filter(p => p.position > 11);
 
@@ -251,22 +301,22 @@ function PitchView({ detail, picksList, onPlayerClick }: { detail?: Detail; pick
 
       {/* GKP */}
       <div className="flex justify-center my-3 relative z-10">
-        {gkp.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} />)}
+        {gkp.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} ownershipStat={ownershipMap?.get(p.id)} />)}
       </div>
 
       {/* DEF */}
       <div className="flex justify-around my-4 relative z-10">
-        {def.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} />)}
+        {def.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} ownershipStat={ownershipMap?.get(p.id)} />)}
       </div>
 
       {/* MID */}
       <div className="flex justify-around my-4 relative z-10">
-        {mid.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} />)}
+        {mid.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} ownershipStat={ownershipMap?.get(p.id)} />)}
       </div>
 
       {/* FWD */}
       <div className="flex justify-around my-4 relative z-10">
-        {fwd.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} />)}
+        {fwd.map(p => <PlayerCard key={p.id} player={p} onClick={() => onPlayerClick(p)} ownershipStat={ownershipMap?.get(p.id)} />)}
       </div>
 
       {/* BENCH SECTION */}
@@ -274,7 +324,7 @@ function PitchView({ detail, picksList, onPlayerClick }: { detail?: Detail; pick
         <div className="mt-8 pt-4 border-t border-emerald-300/30 relative z-10 bg-black/40 rounded-xl p-3">
           <div className="text-xs uppercase font-bold text-emerald-200 mb-2">BENCH PLAYERS ({detail?.benchPoints || 0} PTS)</div>
           <div className="flex justify-around">
-            {bench.map(p => <PlayerCard key={p.id} player={p} isBench onClick={() => onPlayerClick(p)} />)}
+            {bench.map(p => <PlayerCard key={p.id} player={p} isBench onClick={() => onPlayerClick(p)} ownershipStat={ownershipMap?.get(p.id)} />)}
           </div>
         </div>
       )}
@@ -282,51 +332,141 @@ function PitchView({ detail, picksList, onPlayerClick }: { detail?: Detail; pick
   );
 }
 
-function PlayerPopup({ player, onClose }: { player: PickPlayer; onClose: () => void }) {
+function PlayerPopup({ player, onClose, ownershipStat, totalManagers }: { player: any; onClose: () => void; ownershipStat?: PlayerOwnershipStats; totalManagers?: number }) {
+  const { rows, officialRaw, calculatedRaw } = getPlayerBreakdownRows(player);
+  const visibleBreakdown = rows.filter(
+    (item) => Number(item.points ?? 0) !== 0
+  );
+  const multiplier = player.multiplier || 1;
+  const isCaptain = player.isCaptain;
+  const isVice = player.isVice;
+  const finalPoints = officialRaw * multiplier;
+  const posLabel = player.positionName || (player.elementType === 1 ? 'GKP' : player.elementType === 2 ? 'DEF' : player.elementType === 3 ? 'MID' : 'FWD');
+
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div className="bg-slate-900 rounded-xl border border-slate-700 max-w-sm w-full shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-        <div className="p-6 border-b border-slate-800">
-          <h3 className="text-2xl font-black text-white">{player.name}</h3>
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all" onClick={onClose}>
+      <div className="bg-slate-900 rounded-2xl border border-slate-700/80 max-w-sm w-full shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+        {/* Header */}
+        <div className="p-5 border-b border-slate-800 bg-slate-950/60">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                <span className="text-xs font-black px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  {posLabel}
+                </span>
+                <span className="text-sm font-semibold text-slate-400">
+                  {player.teamShortName || player.teamName || ''}
+                </span>
+                {isCaptain && (
+                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-400 text-black">
+                    {multiplier === 3 ? 'TRIPLE CAPTAIN (3x)' : 'CAPTAIN (2x)'}
+                  </span>
+                )}
+                {isVice && !isCaptain && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                    VICE CAPTAIN
+                  </span>
+                )}
+                {ownershipStat && (
+                  <span className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${
+                    ownershipStat.category === 'Core'
+                      ? 'bg-cyan-950/90 text-cyan-300 border-cyan-500/50'
+                      : ownershipStat.category === 'Differential'
+                      ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
+                      : 'bg-slate-800 text-slate-300 border-slate-700'
+                  }`}>
+                    {ownershipStat.category === 'Differential' ? 'DIFF (<15%)' : ownershipStat.category === 'Core' ? 'CORE (>60%)' : 'STANDARD'}
+                  </span>
+                )}
+              </div>
+              <h3 className="text-xl font-black text-white tracking-tight">{player.name}</h3>
+              {ownershipStat && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs text-slate-400">
+                  <span>Own: <strong className="text-slate-200">{ownershipStat.ownership}%</strong> ({ownershipStat.ownerCount}/{totalManagers})</span>
+                  <span>•</span>
+                  <span>Start: <strong className="text-slate-200">{ownershipStat.startingOwnership}%</strong></span>
+                  <span>•</span>
+                  <span>Cap: <strong className="text-slate-200">{ownershipStat.captainExposure}%</strong></span>
+                  <span>•</span>
+                  <span>EO: <strong className="text-emerald-400 font-bold">{ownershipStat.effectiveOwnership}%</strong></span>
+                </div>
+              )}
+            </div>
+            {player.jerseyUrl && (
+              <img 
+                src={player.jerseyUrl} 
+                alt="Jersey" 
+                className="w-12 h-12 object-contain drop-shadow-md"
+              />
+            )}
+          </div>
         </div>
         
-        <div className="p-6">
-          <h4 className="text-lg font-bold text-white mb-4">Points breakdown</h4>
+        {/* Body */}
+        <div className="p-5 max-h-[60vh] overflow-y-auto">
+          <div className="flex items-center justify-between mb-4">
+            <h4 className="text-sm font-bold text-slate-300 uppercase tracking-wider">Points Breakdown</h4>
+          </div>
           
-          <div className="grid grid-cols-3 gap-2 text-sm text-slate-400 mb-2 font-semibold uppercase tracking-wider">
-            <div>Statistic</div>
-            <div className="text-center">Value</div>
-            <div className="text-right">Points</div>
+          <div className="grid grid-cols-12 gap-2 text-xs text-slate-400 mb-3 font-bold uppercase tracking-wider border-b border-slate-800 pb-2">
+            <div className="col-span-6">Statistic</div>
+            <div className="col-span-3 text-center">Value</div>
+            <div className="col-span-3 text-right">Points</div>
           </div>
 
-          <div className="space-y-3 text-sm text-slate-300">
-            <StatRow label="Minutes played" value={player.minutes} points={player.minutes >= 60 ? 2 : player.minutes > 0 ? 1 : 0} />
-            <StatRow label="Goals scored" value={player.goals_scored} points={player.goals_scored * 4} />
-            <StatRow label="Assists" value={player.assists} points={player.assists * 3} />
-            <StatRow label="Clean sheets" value={player.clean_sheets} points={player.elementType >= 2 ? 4 : 6} />
-            <StatRow label="Saves" value={player.elementType === 1 ? player.saves : 0} points={player.elementType === 1 ? Math.floor(player.saves / 3) : 0} />
-            <StatRow label="Bonus" value={player.bonus} points={player.bonus} />
-            <StatRow label="Def. contrib" value={player.goals_scored + player.assists} points={(player.goals_scored * 4) + (player.assists * 3)} />
-            <StatRow label="Yellow Cards (YC)" value={player.yellow_cards} points={player.yellow_cards * -1} />
-            <StatRow label="Red Cards (xA)" value={player.red_cards} points={player.red_cards * -3} />
-            <StatRow label="Own Goals" value={player.own_goals} points={player.own_goals * -2} />
-          </div>
+          {visibleBreakdown.length === 0 ? (
+            <div className="py-6 px-4 text-center text-slate-400 text-sm bg-slate-950/40 rounded-xl border border-dashed border-slate-800 my-2">
+              Tidak ada kontribusi statistik tambahan untuk Gameweek ini.
+            </div>
+          ) : (
+            <div className="space-y-3 text-sm text-slate-300">
+              {visibleBreakdown.map((row) => (
+                <div key={row.key} className="grid grid-cols-12 gap-2 items-center py-0.5">
+                  <div className="col-span-6 text-slate-200 text-sm font-medium">{row.label}</div>
+                  <div className="col-span-3 text-center font-bold text-white text-sm">{row.value}</div>
+                  <div className={`col-span-3 text-right font-bold text-sm ${row.points < 0 ? 'text-rose-400' : row.points > 0 ? 'text-emerald-400' : 'text-slate-400'}`}>
+                    {row.points > 0 ? `+${row.points} pts` : row.points < 0 ? `${row.points} pts` : '0 pts'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
-          <div className="mt-6 pt-4 border-t border-slate-700 flex justify-between items-center text-white">
-            <span className="font-bold text-lg">Total Points:</span>
-            <span className="font-black text-2xl">{player.points}</span>
+          {/* Points Summary */}
+          <div className="mt-6 pt-4 border-t border-slate-800 space-y-2 bg-slate-950/40 p-4 rounded-xl border border-slate-800/80">
+            {multiplier > 1 ? (
+              <>
+                <div className="flex justify-between items-center text-sm text-slate-400">
+                  <span>Official Raw Points:</span>
+                  <span className="font-semibold text-slate-200">{officialRaw} pts</span>
+                </div>
+                <div className="flex justify-between items-center text-sm text-slate-400">
+                  <span>Captain Multiplier:</span>
+                  <span className="font-bold text-amber-400">x{multiplier}</span>
+                </div>
+                <div className="flex justify-between items-center text-white pt-2 border-t border-slate-800">
+                  <span className="font-bold text-sm uppercase tracking-wide">Final Points:</span>
+                  <span className="font-black text-2xl text-emerald-400">{finalPoints} <span className="text-sm font-normal text-slate-300">pts</span></span>
+                </div>
+              </>
+            ) : (
+              <div className="flex justify-between items-center text-white">
+                <span className="font-bold text-sm uppercase tracking-wide">Official FPL Points:</span>
+                <span className="font-black text-2xl text-emerald-400">{finalPoints} <span className="text-sm font-normal text-slate-300">pts</span></span>
+              </div>
+            )}
           </div>
         </div>
         
-        <div className="p-4 bg-slate-800">
-          <button onClick={onClose} className="w-full bg-slate-700 py-2 rounded-lg text-sm font-semibold text-white hover:bg-slate-600">Tutup</button>
+        <div className="p-4 bg-slate-950/80 border-t border-slate-800">
+          <button onClick={onClose} className="w-full bg-slate-800 hover:bg-slate-700 py-3 rounded-xl text-sm font-bold text-white transition-colors">Tutup</button>
         </div>
       </div>
     </div>
   );
 }
 
-function PlayerCard({ player, isBench, onClick }: { player: PickPlayer; isBench?: boolean; onClick?: () => void }) {
+function PlayerCard({ player, isBench, onClick, ownershipStat }: { player: PickPlayer; isBench?: boolean; onClick?: () => void; ownershipStat?: PlayerOwnershipStats }) {
   return (
     <div 
       className={`player-card text-center flex flex-col items-center mx-1 ${isBench ? 'opacity-90' : ''} cursor-pointer transition-all duration-300 ease-out active:scale-95 active:shadow-[0_0_15px_rgba(255,255,255,0.5)]`}
@@ -343,6 +483,25 @@ function PlayerCard({ player, isBench, onClick }: { player: PickPlayer; isBench?
         ) : (
           <div className="w-12 h-12 bg-emerald-900 rounded-full flex items-center justify-center">👕</div>
         )}
+
+        {/* Ownership Badge: DIFF or CORE */}
+        {ownershipStat?.category === 'Core' && (
+          <span 
+            title={`Core Player: Own ${ownershipStat.ownership}% • EO ${ownershipStat.effectiveOwnership}%`} 
+            className="absolute -top-1 -left-1 bg-cyan-950/95 text-cyan-300 border border-cyan-400/80 text-[8px] font-black px-1.5 py-0.5 rounded shadow-md tracking-wider"
+          >
+            CORE
+          </span>
+        )}
+        {ownershipStat?.category === 'Differential' && (
+          <span 
+            title={`Differential: Own ${ownershipStat.ownership}% • EO ${ownershipStat.effectiveOwnership}%`} 
+            className="absolute -top-1 -left-1 bg-amber-950/95 text-amber-300 border border-amber-400/80 text-[8px] font-black px-1.5 py-0.5 rounded shadow-md tracking-wider"
+          >
+            DIFF
+          </span>
+        )}
+
         {player.isCaptain && (
           <span className="absolute -top-1 -right-1 bg-black text-amber-400 text-[10px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-amber-400 shadow-md">
             C
@@ -364,7 +523,7 @@ function PlayerCard({ player, isBench, onClick }: { player: PickPlayer; isBench?
   );
 }
 
-function ListView({ picksList }: { picksList: PickPlayer[] }) {
+function ListView({ picksList, onPlayerClick, ownershipMap }: { picksList: PickPlayer[]; onPlayerClick?: (p: PickPlayer) => void; ownershipMap?: Map<number, PlayerOwnershipStats> }) {
   return (
     <div className="bg-slate-900 rounded-xl p-4 text-left">
       <table className="w-full text-xs text-slate-200">
@@ -373,20 +532,35 @@ function ListView({ picksList }: { picksList: PickPlayer[] }) {
             <th className="py-2">POS</th>
             <th className="py-2">PLAYER</th>
             <th className="py-2 text-center">ROLE</th>
+            <th className="py-2 text-center">OWNERSHIP</th>
             <th className="py-2 text-center">MINS</th>
             <th className="py-2 text-right">POINTS</th>
           </tr>
         </thead>
         <tbody>
-          {picksList.map(p => (
-            <tr key={p.id} className="border-b border-slate-800">
-              <td className="py-2 font-mono">{p.position <= 11 ? `S${p.position}` : `B${p.position-11}`}</td>
-              <td className="py-2 font-bold">{p.name}</td>
-              <td className="py-2 text-center">{p.isCaptain ? 'Captain (C)' : p.isVice ? 'Vice (V)' : 'Starter'}</td>
-              <td className="py-2 text-center font-mono">{p.minutes}'</td>
-              <td className="py-2 text-right font-mono font-bold text-amber-400">{p.points}</td>
-            </tr>
-          ))}
+          {picksList.map(p => {
+            const stat = ownershipMap?.get(p.id);
+            return (
+              <tr key={p.id} className="border-b border-slate-800 hover:bg-slate-800/60 cursor-pointer transition-colors" onClick={() => onPlayerClick?.(p)}>
+                <td className="py-2 font-mono">{p.position <= 11 ? `S${p.position}` : `B${p.position-11}`}</td>
+                <td className="py-2 font-bold flex items-center gap-1.5">
+                  <span>{p.name}</span>
+                  {stat?.category === 'Core' && (
+                    <span className="text-[8px] font-black px-1 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/40">CORE</span>
+                  )}
+                  {stat?.category === 'Differential' && (
+                    <span className="text-[8px] font-black px-1 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-500/40">DIFF</span>
+                  )}
+                </td>
+                <td className="py-2 text-center">{p.isCaptain ? 'Captain (C)' : p.isVice ? 'Vice (V)' : 'Starter'}</td>
+                <td className="py-2 text-center font-mono">
+                  {stat ? `${stat.ownership}% (EO: ${stat.effectiveOwnership}%)` : '—'}
+                </td>
+                <td className="py-2 text-center font-mono">{p.minutes}'</td>
+                <td className="py-2 text-right font-mono font-bold text-amber-400">{p.points}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
