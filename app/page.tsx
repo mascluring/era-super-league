@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useMemo, useState, Fragment } from 'react';
-import { ArrowDown, ArrowUp, Crown, Medal, RefreshCw, Search, Trophy, Users, Zap, BarChart3, Sparkles, X, ChevronDown, ChevronUp, TrendingUp, Calendar } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crown, Medal, RefreshCw, Search, Trophy, Users, Zap, BarChart3, Sparkles, X, ChevronDown, ChevronUp, TrendingUp, Calendar, Award } from 'lucide-react';
 import { getPlayerBreakdownRows } from '@/lib/player-points';
 import { calculateLeagueOwnership, getPlayerOwnershipMap, type PlayerOwnershipStats } from '@/lib/league-analytics';
 
@@ -169,7 +169,7 @@ export default function Home(){
     </Link>
     <Link href="/fixtures" className="compare-button text-blue-300 border-blue-500/40 bg-blue-500/10">
       <Calendar size={14}/> Fixtures
-    </Link><Link href="/price-changes" className="compare-button text-emerald-300 border-emerald-500/40 bg-emerald-500/10"><TrendingUp size={14}/> Price Changes</Link><Link href="/top-performers" className="compare-button text-amber-300 border-amber-500/40 bg-amber-500/10"><Trophy size={14}/> GW Top Performers</Link><Link href="/live" className="compare-button text-rose-300 border-rose-500/40 bg-rose-500/10"><Zap size={14}/> Live Center</Link><Link href="/analytics" className="compare-button"><Sparkles size={14}/> League Analytics</Link></div><div className="sorts"><span>Urutkan:</span>{(['rank','gw','total','move'] as const).map(s=><button key={s} className={sort===s?'active':''} onClick={()=>setSort(s)}>{s==='rank'?'Rank':s==='gw'?'GW Points':s==='total'?'Total':'Movement'}</button>)}</div>
+    </Link><Link href="/price-changes" className="compare-button text-emerald-300 border-emerald-500/40 bg-emerald-500/10"><TrendingUp size={14}/> Price Changes</Link><Link href="/top-performers" className="compare-button text-amber-300 border-amber-500/40 bg-amber-500/10"><Trophy size={14}/> GW Top Performers</Link><Link href="/manager-race" className="compare-button text-cyan-300 border-cyan-500/40 bg-cyan-500/10"><Award size={14}/> Manager Race</Link><Link href="/live" className="compare-button text-rose-300 border-rose-500/40 bg-rose-500/10"><Zap size={14}/> Live Center</Link><Link href="/analytics" className="compare-button"><Sparkles size={14}/> League Analytics</Link></div><div className="sorts"><span>Urutkan:</span>{(['rank','gw','total','move'] as const).map(s=><button key={s} className={sort===s?'active':''} onClick={()=>setSort(s)}>{s==='rank'?'Rank':s==='gw'?'GW Points':s==='total'?'Total':'Movement'}</button>)}</div>
     <div className="table-scroll"><table className="rank-table">
      <thead>
       <tr>

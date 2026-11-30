@@ -110,15 +110,28 @@ export async function GET() {
       };
     });
 
+    const initialSnapshot = {
+      gameweek: 0,
+      managers: managerRows.map((manager) => ({
+        ...manager,
+        points: 0,
+        totalPoints: 0,
+        rank: 1,
+      })),
+    };
+
+    const allGameweeks = [0, ...gameweeks];
+    const allSnapshots = [initialSnapshot, ...snapshots];
+
     return NextResponse.json(
       {
         ok: true,
         leagueId: LEAGUE_ID,
         leagueName: league?.name ?? 'Era Super League',
         managerCount: managerRows.length,
-        gameweeks,
+        gameweeks: allGameweeks,
         latestGameweek: gameweeks[gameweeks.length - 1],
-        snapshots,
+        snapshots: allSnapshots,
         source: 'Fantasy Premier League API',
         generatedAt: new Date().toISOString(),
         durationMs: Date.now() - started,
