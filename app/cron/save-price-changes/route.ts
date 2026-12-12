@@ -1,7 +1,8 @@
-
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { getBootstrap } from '@/lib/fpl';
 import { createClient } from '@supabase/supabase-js';
+import { sendPriceChangeEmail, type PriceChangeRecord } from '@/lib/price-change-email';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -15,8 +16,23 @@ function getSupabase() {
   return createClient(supabaseUrl, supabaseKey);
 }
 
+function isAuthorizedCron(request: Request): boolean {
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  if (!cronSecret) return true;
+  const authHeader = request.headers.get('authorization') || '';
+  const expected = `Bearer ${cronSecret}`;
+  const a = Buffer.from(authHeader);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export async function GET(request: Request) {
   try {
+    if (!isAuthorizedCron(request)) {
+      return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+    }
+
     const supabase = getSupabase();
     // 1. Ambil data bootstrap dari FPL API
     const boot = await getBootstrap();
@@ -27,24 +43,42 @@ export async function GET(request: Request) {
     const todayWib = new Date(new Date().getTime() + 7 * 60 * 60 * 1000);
     const dateStr = todayWib.toISOString().split('T')[0];
 
-    const recordsToInsert: any[] = [];
+    const recordsToInsert: PriceChangeRecord[] = [];
 
     // 2. Filter pemain yang harganya berubah (cost_change_event !== 0)
     const candidates = elements.filter((el: any) => el.cost_change_event !== 0 || el.cost_change_event_fall > 0);
     const playerIds = candidates.map((el: any) => el.id);
 
+    if (playerIds.length === 0) {
+      return NextResponse.json({
+        ok: true,
+        message: 'Tidak ada perubahan harga hari ini.',
+        insertedCount: 0,
+        emailSent: false,
+      });
+    }
+
     // Fetch last records to avoid duplicates
-    const { data: lastChanges } = await supabase
+    const { data: lastChanges, error: lastChangesError } = await supabase
       .from('price_changes')
-      .select('player_id, now_cost, change_type')
+      .select('player_id, now_cost, change_type, change_date')
       .in('player_id', playerIds)
-      .order('change_date', { ascending: false });
-    
-    const lastChangesMap = new Map<number, {now_cost: number, change_type: string}>();
-    lastChanges?.forEach(row => {
-        if (!lastChangesMap.has(row.player_id)) {
-            lastChangesMap.set(row.player_id, {now_cost: row.now_cost, change_type: row.change_type});
-        }
+      .order('change_date', { ascending: false })
+      .order('id', { ascending: false });
+
+    if (lastChangesError) {
+      throw new Error(`Database Error: ${lastChangesError.message}`);
+    }
+
+    const lastChangesMap = new Map<number, { now_cost: number; change_type: string; change_date: string }>();
+    lastChanges?.forEach((row: any) => {
+      if (!lastChangesMap.has(row.player_id)) {
+        lastChangesMap.set(row.player_id, {
+          now_cost: Number(row.now_cost),
+          change_type: row.change_type,
+          change_date: row.change_date,
+        });
+      }
     });
 
     candidates.forEach((el: any) => {
@@ -56,14 +90,15 @@ export async function GET(request: Request) {
       const changeType = isRiser ? 'Riser' : 'Faller';
 
       const lastRecord = lastChangesMap.get(el.id);
-      const shouldInsert = !lastRecord || 
-                           lastRecord.now_cost !== nowCost || 
-                           lastRecord.change_type !== changeType;
-      
+      const alreadySavedToday = lastRecord?.change_date === dateStr;
+      const shouldInsert =
+        !alreadySavedToday &&
+        (!lastRecord || lastRecord.now_cost !== nowCost || lastRecord.change_type !== changeType);
+
       if (shouldInsert) {
         // Hitung nominal perubahan harga
-        const priceChangeVal = isRiser 
-          ? Number((costChange * 0.1).toFixed(1)) 
+        const priceChangeVal = isRiser
+          ? Number((costChange * 0.1).toFixed(1))
           : -Number((Math.abs(costChangeFall || costChange) * 0.1).toFixed(1));
 
         recordsToInsert.push({
@@ -82,13 +117,14 @@ export async function GET(request: Request) {
     if (recordsToInsert.length === 0) {
       return NextResponse.json({
         ok: true,
-        message: 'Tidak ada perubahan harga hari ini.',
+        message: 'Tidak ada perubahan harga baru hari ini.',
         insertedCount: 0,
+        emailSent: false,
       });
     }
 
     // 3. Simpan ke Supabase (menggunakan upsert agar tidak duplicate jika cron berjalan 2x)
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('price_changes')
       .upsert(recordsToInsert, { onConflict: 'player_id,change_date' });
 
@@ -96,10 +132,18 @@ export async function GET(request: Request) {
       throw new Error(`Database Error: ${error.message}`);
     }
 
+    // 4. Kirim email laporan pemain naik & turun harga setelah data masuk ke Supabase
+    const risers = recordsToInsert.filter((r) => r.change_type === 'Riser' || r.price_change > 0);
+    const fallers = recordsToInsert.filter((r) => r.change_type === 'Faller' || r.price_change < 0);
+    const emailResult = await sendPriceChangeEmail({ dateStr, risers, fallers });
+
     return NextResponse.json({
       ok: true,
       message: `Berhasil menyimpan ${recordsToInsert.length} perubahan harga harian.`,
       insertedCount: recordsToInsert.length,
+      risersCount: risers.length,
+      fallersCount: fallers.length,
+      email: emailResult,
       data: recordsToInsert,
     });
   } catch (err: any) {

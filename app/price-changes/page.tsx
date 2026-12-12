@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ArrowLeft, RefreshCw, TrendingUp, TrendingDown, DollarSign, Clock, AlertCircle, Calendar } from 'lucide-react';
+import { ArrowLeft, RefreshCw, TrendingUp, TrendingDown, DollarSign, Clock, AlertCircle, Calendar, Mail } from 'lucide-react';
 
 const getTeamShirtUrl = (shortName: string) => {
   const teamCodes: Record<string, string> = {
@@ -83,15 +83,29 @@ export default function PriceChangesPage() {
               className="bg-slate-800 text-white p-2 rounded-lg border border-slate-700"
             />
             <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700 flex items-center gap-3">
-              <Clock size={18} className="text-cyan-400" />
+              <Clock size={18} className="text-cyan-400 shrink-0" />
               <div className="text-xs">
                 <span className="text-slate-400 block font-semibold">JADWAL UPDATE FPL:</span>
                 <span className="text-white font-bold">Setiap Hari Pukul 06.00 WIB</span>
               </div>
             </div>
+            <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700 flex items-center gap-3">
+              <Mail size={18} className="text-emerald-400 shrink-0" />
+              <div className="text-xs">
+                <span className="text-slate-400 block font-semibold">LAPORAN EMAIL OTOMATIS:</span>
+                <span className="text-white font-bold">agus.triyono@gmail.com</span>
+              </div>
+            </div>
           </div>
         </div>
       </header>
+
+      {error && (
+        <div className="card p-4 my-4 border-rose-500/40 bg-rose-950/30 text-rose-200 flex items-center gap-3 text-sm">
+          <AlertCircle size={18} className="text-rose-400 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {loading ? (
         <div className="card text-center py-16 text-slate-400">
