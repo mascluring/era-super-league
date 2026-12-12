@@ -35,13 +35,13 @@ export default function PriceChangesPage() {
     setLoading(true);
     setError('');
     try {
-      const url = date ? `/api/price-changes?date=${date}` : '/api/price-changes';
+      const url = date ? `/api/price-changes?date=${encodeURIComponent(date)}` : '/api/price-changes';
       const res = await fetch(url, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal memuat data');
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) throw new Error(json?.error || `Gagal memuat data (${res.status})`);
       setData(json);
     } catch (err: any) {
-      setError(err.message);
+      setError(err?.message || 'Gagal memuat data');
     } finally {
       setLoading(false);
     }
