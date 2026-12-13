@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ArrowLeft, RefreshCw, TrendingUp, TrendingDown, DollarSign, Clock, AlertCircle, Calendar, Mail } from 'lucide-react';
+import { ArrowLeft, RefreshCw, TrendingUp, TrendingDown, DollarSign, Clock, AlertCircle, Calendar, Mail, Send, CheckCircle2 } from 'lucide-react';
 
 const getTeamShirtUrl = (shortName: string) => {
   const teamCodes: Record<string, string> = {
@@ -25,10 +25,24 @@ function TeamShirt({ team }: { team: string }) {
   );
 }
 
+function formatReadableDate(dateStr?: string | null) {
+  if (!dateStr) return '—';
+  const parsed = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  return parsed.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 export default function PriceChangesPage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
+  const [syncMessage, setSyncMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dateFilter, setDateFilter] = useState('');
 
   const loadData = async (date?: string) => {
@@ -55,6 +69,44 @@ export default function PriceChangesPage() {
     loadData(date);
   };
 
+  const handleFilterToday = () => {
+    const target = data?.todayWib || new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().split('T')[0];
+    setDateFilter(target);
+    loadData(target);
+  };
+
+  const handleClearFilter = () => {
+    setDateFilter('');
+    loadData('');
+  };
+
+  const handleSyncAndEmail = async () => {
+    setSyncing(true);
+    setSyncMessage(null);
+    setError('');
+    try {
+      const res = await fetch('/api/price-changes/sync', { method: 'POST', cache: 'no-store' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error || `Sinkronisasi gagal (${res.status})`);
+      }
+
+      const emailInfo = json.email;
+      let text = `${json.message} (${json.risersCount ?? 0} naik, ${json.fallersCount ?? 0} turun).`;
+      if (emailInfo?.sent) {
+        text += ` Laporan email terkirim ke ${emailInfo.recipient}.`;
+      } else if (emailInfo?.error) {
+        text += ` Catatan email: ${emailInfo.error}`;
+      }
+      setSyncMessage({ ok: Boolean(emailInfo?.sent || json.insertedCount > 0), text });
+      await loadData(dateFilter);
+    } catch (err: any) {
+      setSyncMessage({ ok: false, text: err?.message || 'Gagal melakukan sinkronisasi.' });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const risers = data?.risers || [];
   const fallers = data?.fallers || [];
 
@@ -73,7 +125,45 @@ export default function PriceChangesPage() {
               <DollarSign size={14} /> FPL DAILY PRICE CHANGES
             </div>
             <h1 className="text-3xl font-black text-white">Perubahan Harga Pemain</h1>
-            <p className="text-slate-400 text-sm mt-1">Daftar pemain yang mengalami perubahan harga pasar di Fantasy Premier League.</p>
+            <p className="text-slate-400 text-sm mt-1">
+              Daftar pemain yang mengalami perubahan harga pasar di Fantasy Premier League.
+              {data?.latestDate && (
+                <span className="block text-xs text-cyan-300 font-semibold mt-1">
+                  Update terakhir tercatat: {formatReadableDate(data.latestDate)}
+                </span>
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 mt-4">
+              <button
+                type="button"
+                onClick={handleSyncAndEmail}
+                disabled={syncing}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs uppercase tracking-wide transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {syncing ? <RefreshCw size={14} className="spin" /> : <Send size={14} />}
+                {syncing ? 'Menyinkronkan...' : 'Sync FPL & Kirim Email'}
+              </button>
+              <button
+                type="button"
+                onClick={handleFilterToday}
+                className={`px-3 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                  dateFilter && dateFilter === data?.todayWib
+                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
+                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                }`}
+              >
+                Hari Ini
+              </button>
+              {dateFilter && (
+                <button
+                  type="button"
+                  onClick={handleClearFilter}
+                  className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 cursor-pointer"
+                >
+                  Semua Tanggal
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex flex-col gap-2">
             <input 
@@ -99,6 +189,23 @@ export default function PriceChangesPage() {
           </div>
         </div>
       </header>
+
+      {syncMessage && (
+        <div
+          className={`card p-4 my-4 flex items-center gap-3 text-sm ${
+            syncMessage.ok
+              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+              : 'border-amber-500/40 bg-amber-950/30 text-amber-200'
+          }`}
+        >
+          {syncMessage.ok ? (
+            <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
+          ) : (
+            <AlertCircle size={18} className="text-amber-400 shrink-0" />
+          )}
+          <span>{syncMessage.text}</span>
+        </div>
+      )}
 
       {error && (
         <div className="card p-4 my-4 border-rose-500/40 bg-rose-950/30 text-rose-200 flex items-center gap-3 text-sm">

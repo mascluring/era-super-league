@@ -38,10 +38,20 @@ export async function GET(request: Request) {
 
     const risers: any[] = [];
     const fallers: any[] = [];
+    let latestDate: string | null = null;
 
     (priceChanges || []).forEach((item: any) => {
-      const dateObj = new Date(item.change_date);
-      const formattedDate = dateObj.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+      if (!latestDate && item.change_date) {
+        latestDate = item.change_date;
+      }
+      const dateObj = new Date(`${item.change_date}T00:00:00Z`);
+      const formattedDate = Number.isNaN(dateObj.getTime())
+        ? String(item.change_date || '')
+        : dateObj.toLocaleDateString('id-ID', {
+            day: 'numeric',
+            month: 'short',
+            timeZone: 'UTC',
+          });
 
       const playerData = {
         id: item.player_id,
@@ -52,6 +62,7 @@ export async function GET(request: Request) {
         selectedByPercent: item.selected_by_percent || '0.0',
         jerseyUrl: item.jersey_url || `https://fantasy.premierleague.com/dist/img/shirts/standard/shirt_1-66.png`,
         changeDate: formattedDate,
+        rawDate: item.change_date,
       };
 
       if (item.change_type === 'Riser' || item.price_change > 0) {
@@ -61,7 +72,15 @@ export async function GET(request: Request) {
       }
     });
 
-    return NextResponse.json({ ok: true, risers, fallers });
+    const todayWib = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().split('T')[0];
+
+    return NextResponse.json({
+      ok: true,
+      latestDate,
+      todayWib,
+      risers,
+      fallers,
+    });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err?.message }, { status: 500 });
   }

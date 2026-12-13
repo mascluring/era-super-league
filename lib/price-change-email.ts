@@ -228,10 +228,13 @@ export async function sendPriceChangeEmail(params: {
   }
 
   const smtpUser = process.env.SMTP_USER?.trim();
-  const smtpPass = process.env.SMTP_PASS?.trim();
-  if (smtpUser && smtpPass) {
+  const rawSmtpPass = process.env.SMTP_PASS?.trim();
+  if (smtpUser && rawSmtpPass) {
     const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
     const port = Number(process.env.SMTP_PORT || 465);
+    const smtpPass = host.toLowerCase().includes('gmail')
+      ? rawSmtpPass.replace(/\s+/g, '')
+      : rawSmtpPass;
     const from = (process.env.SMTP_FROM_EMAIL || `Era Super League <${smtpUser}>`).trim();
 
     try {
@@ -239,6 +242,7 @@ export async function sendPriceChangeEmail(params: {
         host,
         port,
         secure: port === 465,
+        requireTLS: port === 587,
         auth: {
           user: smtpUser,
           pass: smtpPass,

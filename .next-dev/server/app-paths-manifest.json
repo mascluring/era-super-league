@@ -1,12 +1,5 @@
 {
-  "/page": "app/page.js",
-  "/price-changes/page": "app/price-changes/page.js",
-  "/manager-race/page": "app/manager-race/page.js",
-  "/analytics/page": "app/analytics/page.js",
-  "/fixtures/page": "app/fixtures/page.js",
-  "/compare/page": "app/compare/page.js",
-  "/live/page": "app/live/page.js",
-  "/compare/player/page": "app/compare/player/page.js",
-  "/top-performers/page": "app/top-performers/page.js",
-  "/player/page": "app/player/page.js"
+  "/api/price-changes/route": "app/api/price-changes/route.js",
+  "/api/price-changes/sync/route": "app/api/price-changes/sync/route.js",
+  "/price-changes/page": "app/price-changes/page.js"
 }
