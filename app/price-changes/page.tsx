@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ArrowLeft, RefreshCw, TrendingUp, TrendingDown, DollarSign, Clock, AlertCircle, Calendar, Mail, Send, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, RefreshCw, TrendingUp, TrendingDown, DollarSign, Clock, AlertCircle, Calendar, Mail, Send, CheckCircle2, Copy, Check } from 'lucide-react';
 
 const getTeamShirtUrl = (shortName: string) => {
   const teamCodes: Record<string, string> = {
@@ -37,10 +37,41 @@ function formatReadableDate(dateStr?: string | null) {
   });
 }
 
+function buildWhatsAppText(dateLabel: string, risers: any[], fallers: any[]) {
+  const sortByOwnership = (a: any, b: any) =>
+    Number(b.selectedByPercent || 0) - Number(a.selectedByPercent || 0);
+
+  const sortedRisers = [...risers].sort(sortByOwnership);
+  const sortedFallers = [...fallers].sort(sortByOwnership);
+
+  const formatPlayer = (p: any, sign: '+' | '-') =>
+    `• *${p.webName}* (${p.teamShortName || '-'}) → £${p.nowCost}m (${sign}${p.priceChange}) | Own: ${p.selectedByPercent}%`;
+
+  const lines: string[] = [
+    `*FPL PRICE CHANGES* 📈📉`,
+    `📅 ${dateLabel}`,
+    '',
+    `🟢 *NAIK HARGA (${sortedRisers.length})*`,
+    ...(sortedRisers.length > 0
+      ? sortedRisers.map((p) => formatPlayer(p, '+'))
+      : ['• _Tidak ada pemain naik harga_']),
+    '',
+    `🔴 *TURUN HARGA (${sortedFallers.length})*`,
+    ...(sortedFallers.length > 0
+      ? sortedFallers.map((p) => formatPlayer(p, '-'))
+      : ['• _Tidak ada pemain turun harga_']),
+    '',
+    `_Era Super League • Update Harian FPL_`,
+  ];
+
+  return lines.join('\n');
+}
+
 export default function PriceChangesPage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const [syncMessage, setSyncMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dateFilter, setDateFilter] = useState('');
@@ -78,6 +109,45 @@ export default function PriceChangesPage() {
   const handleClearFilter = () => {
     setDateFilter('');
     loadData('');
+  };
+
+  const handleCopyWhatsApp = async () => {
+    const targetDate = dateFilter || data?.latestDate;
+    const targetRisers = targetDate
+      ? risers.filter((p: any) => !p.rawDate || p.rawDate === targetDate)
+      : risers;
+    const targetFallers = targetDate
+      ? fallers.filter((p: any) => !p.rawDate || p.rawDate === targetDate)
+      : fallers;
+
+    const dateLabel = targetDate ? formatReadableDate(targetDate) : 'Terbaru';
+    const text = buildWhatsAppText(dateLabel, targetRisers, targetFallers);
+
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      } catch {
+        setSyncMessage({ ok: false, text: 'Gagal menyalin teks ke clipboard browser.' });
+      }
+    }
   };
 
   const handleSyncAndEmail = async () => {
@@ -142,6 +212,20 @@ export default function PriceChangesPage() {
               >
                 {syncing ? <RefreshCw size={14} className="spin" /> : <Send size={14} />}
                 {syncing ? 'Menyinkronkan...' : 'Sync FPL & Kirim Email'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyWhatsApp}
+                disabled={loading || (risers.length === 0 && fallers.length === 0)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-xs uppercase tracking-wide border transition-colors disabled:opacity-50 cursor-pointer ${
+                  copied
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                }`}
+                title="Salin ringkasan perubahan harga dalam format WhatsApp yang rapi"
+              >
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                {copied ? 'Tersalin (Format WA)!' : 'Copy Format WhatsApp'}
               </button>
               <button
                 type="button"
