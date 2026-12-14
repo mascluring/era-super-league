@@ -2,14 +2,27 @@ export const LEAGUE_ID = 134820;
 export const FPL_LEAGUE_URL = `https://fantasy.premierleague.com/en/leagues/${LEAGUE_ID}/standings/c`;
 const BASE = 'https://fantasy.premierleague.com/api';
 
-// Header browser yang aman untuk bypass Cloudflare WAF dari server/cloud hosting
-const headers: Record<string, string> = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-  'Accept': 'application/json, text/plain, */*',
-  'Accept-Language': 'en-US,en;q=0.9',
-  'Cache-Control': 'no-cache',
-};
+// Beberapa profil header untuk menghindari blokir WAF/CDN 403 di server cloud
+const HEADER_PROFILES: Record<string, string>[] = [
+  {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'Accept': 'application/json, text/plain, */*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Referer': 'https://fantasy.premierleague.com/',
+    'Origin': 'https://fantasy.premierleague.com',
+    'Cache-Control': 'no-cache',
+  },
+  {
+    'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP1A.240405.002)',
+    'Accept': 'application/json',
+    'Accept-Language': 'en-GB,en;q=0.9',
+  },
+  {
+    'User-Agent': 'EraSuperLeague/6.5 (+https://fantasy.premierleague.com)',
+    'Accept': 'application/json',
+  },
+];
 
 export type Standing = {
   id?: number;
@@ -42,10 +55,12 @@ export type LeagueResponse = {
 
 async function fplFetch<T>(path: string, revalidate = 60, noCache = false): Promise<T> {
   let lastError: unknown = null;
-  
-  for (let attempt = 1; attempt <= 3; attempt++) {
+
+  for (let attempt = 1; attempt <= HEADER_PROFILES.length; attempt++) {
     try {
-      const fetchOpts: RequestInit = { headers };
+      const fetchOpts: RequestInit = {
+        headers: HEADER_PROFILES[attempt - 1],
+      };
       if (noCache) {
         fetchOpts.cache = 'no-store';
       } else {
@@ -56,16 +71,16 @@ async function fplFetch<T>(path: string, revalidate = 60, noCache = false): Prom
       if (!r.ok) {
         throw new Error(`FPL API ${r.status}`);
       }
-      
+
       return (await r.json()) as T;
     } catch (error) {
       lastError = error;
-      if (attempt < 3) {
-        await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+      if (attempt < HEADER_PROFILES.length) {
+        await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
       }
     }
   }
-  
+
   throw lastError instanceof Error ? lastError : new Error('FPL API unavailable');
 }
 

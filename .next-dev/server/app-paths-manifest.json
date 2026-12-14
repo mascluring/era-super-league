@@ -1,6 +1,4 @@
 {
-  "/page": "app/page.js",
-  "/api/analytics/route": "app/api/analytics/route.js",
-  "/api/league-picks/route": "app/api/league-picks/route.js",
-  "/api/price-changes/sync/route": "app/api/price-changes/sync/route.js"
+  "/api/price-changes/sync/route": "app/api/price-changes/sync/route.js",
+  "/price-changes/page": "app/price-changes/page.js"
 }

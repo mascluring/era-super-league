@@ -41,75 +41,80 @@ export async function syncPriceChangesAndNotify(options?: {
 }): Promise<SyncPriceChangesResult> {
   const sendTodayIfAlreadySaved = Boolean(options?.sendTodayIfAlreadySaved);
   const supabase = getSupabaseAdmin();
-  const boot = await getBootstrap();
-  const elements = boot?.elements || [];
-  const teamsMap = new Map<number, any>((boot?.teams || []).map((t: any) => [t.id, t]));
-
   const dateStr = getTodayWibDateStr();
   const recordsToInsert: PriceChangeRecord[] = [];
+  let fplFetchError: string | null = null;
 
-  const candidates = elements.filter(
-    (el: any) => el.cost_change_event !== 0 || el.cost_change_event_fall > 0
-  );
-  const playerIds = candidates.map((el: any) => el.id);
+  try {
+    const boot = await getBootstrap();
+    const elements = boot?.elements || [];
+    const teamsMap = new Map<number, any>((boot?.teams || []).map((t: any) => [t.id, t]));
 
-  if (playerIds.length > 0) {
-    const { data: lastChanges, error: lastChangesError } = await supabase
-      .from('price_changes')
-      .select('player_id, now_cost, change_type, change_date')
-      .in('player_id', playerIds)
-      .order('change_date', { ascending: false })
-      .order('id', { ascending: false });
+    const candidates = elements.filter(
+      (el: any) => el.cost_change_event !== 0 || el.cost_change_event_fall > 0
+    );
+    const playerIds = candidates.map((el: any) => el.id);
 
-    if (lastChangesError) {
-      throw new Error(`Database Error: ${lastChangesError.message}`);
+    if (playerIds.length > 0) {
+      const { data: lastChanges, error: lastChangesError } = await supabase
+        .from('price_changes')
+        .select('player_id, now_cost, change_type, change_date')
+        .in('player_id', playerIds)
+        .order('change_date', { ascending: false })
+        .order('id', { ascending: false });
+
+      if (lastChangesError) {
+        throw new Error(`Database Error: ${lastChangesError.message}`);
+      }
+
+      const lastChangesMap = new Map<
+        number,
+        { now_cost: number; change_type: string; change_date: string }
+      >();
+      lastChanges?.forEach((row: any) => {
+        if (!lastChangesMap.has(row.player_id)) {
+          lastChangesMap.set(row.player_id, {
+            now_cost: Number(row.now_cost),
+            change_type: row.change_type,
+            change_date: row.change_date,
+          });
+        }
+      });
+
+      candidates.forEach((el: any) => {
+        const costChange = el.cost_change_event || 0;
+        const costChangeFall = el.cost_change_event_fall || 0;
+        const nowCost = Number((el.now_cost / 10).toFixed(1));
+        const team = teamsMap.get(el.team) || {};
+        const isRiser = costChange > 0;
+        const changeType = isRiser ? 'Riser' : 'Faller';
+
+        const lastRecord = lastChangesMap.get(el.id);
+        const alreadySavedToday = lastRecord?.change_date === dateStr;
+        const shouldInsert =
+          !alreadySavedToday &&
+          (!lastRecord || lastRecord.now_cost !== nowCost || lastRecord.change_type !== changeType);
+
+        if (shouldInsert) {
+          const priceChangeVal = isRiser
+            ? Number((costChange * 0.1).toFixed(1))
+            : -Number((Math.abs(costChangeFall || costChange) * 0.1).toFixed(1));
+
+          recordsToInsert.push({
+            player_id: el.id,
+            web_name: el.web_name,
+            team_short_name: team.short_name || '',
+            change_type: changeType,
+            price_change: priceChangeVal,
+            now_cost: nowCost,
+            selected_by_percent: el.selected_by_percent,
+            change_date: dateStr,
+          });
+        }
+      });
     }
-
-    const lastChangesMap = new Map<
-      number,
-      { now_cost: number; change_type: string; change_date: string }
-    >();
-    lastChanges?.forEach((row: any) => {
-      if (!lastChangesMap.has(row.player_id)) {
-        lastChangesMap.set(row.player_id, {
-          now_cost: Number(row.now_cost),
-          change_type: row.change_type,
-          change_date: row.change_date,
-        });
-      }
-    });
-
-    candidates.forEach((el: any) => {
-      const costChange = el.cost_change_event || 0;
-      const costChangeFall = el.cost_change_event_fall || 0;
-      const nowCost = Number((el.now_cost / 10).toFixed(1));
-      const team = teamsMap.get(el.team) || {};
-      const isRiser = costChange > 0;
-      const changeType = isRiser ? 'Riser' : 'Faller';
-
-      const lastRecord = lastChangesMap.get(el.id);
-      const alreadySavedToday = lastRecord?.change_date === dateStr;
-      const shouldInsert =
-        !alreadySavedToday &&
-        (!lastRecord || lastRecord.now_cost !== nowCost || lastRecord.change_type !== changeType);
-
-      if (shouldInsert) {
-        const priceChangeVal = isRiser
-          ? Number((costChange * 0.1).toFixed(1))
-          : -Number((Math.abs(costChangeFall || costChange) * 0.1).toFixed(1));
-
-        recordsToInsert.push({
-          player_id: el.id,
-          web_name: el.web_name,
-          team_short_name: team.short_name || '',
-          change_type: changeType,
-          price_change: priceChangeVal,
-          now_cost: nowCost,
-          selected_by_percent: el.selected_by_percent,
-          change_date: dateStr,
-        });
-      }
-    });
+  } catch (err: any) {
+    fplFetchError = err?.message || 'FPL API unavailable';
   }
 
   if (recordsToInsert.length > 0) {
@@ -140,7 +145,7 @@ export async function syncPriceChangesAndNotify(options?: {
     };
   }
 
-  // No new rows inserted today — optionally send email for today's existing Supabase rows
+  // No new rows inserted today (or FPL API blocked) — check today's existing Supabase rows
   const { data: todayRows, error: todayErr } = await supabase
     .from('price_changes')
     .select('player_id, web_name, team_short_name, change_type, price_change, now_cost, selected_by_percent, change_date')
@@ -161,6 +166,10 @@ export async function syncPriceChangesAndNotify(options?: {
     selected_by_percent: r.selected_by_percent,
     change_date: r.change_date,
   }));
+
+  if (fplFetchError && todayRecords.length === 0) {
+    throw new Error(fplFetchError);
+  }
 
   const risers = todayRecords.filter((r) => r.change_type === 'Riser' || r.price_change > 0);
   const fallers = todayRecords.filter((r) => r.change_type === 'Faller' || r.price_change < 0);
@@ -213,7 +222,9 @@ export async function syncPriceChangesAndNotify(options?: {
   return {
     ok: true,
     dateStr,
-    message: `Data hari ini (${todayRecords.length} pemain) sudah ada di Supabase.`,
+    message: fplFetchError
+      ? `Data hari ini (${todayRecords.length} pemain) diambil dari Supabase (FPL API sempat menolak akses: ${fplFetchError}).`
+      : `Data hari ini (${todayRecords.length} pemain) sudah ada di Supabase.`,
     insertedCount: 0,
     risersCount: risers.length,
     fallersCount: fallers.length,
