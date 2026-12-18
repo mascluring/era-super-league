@@ -260,7 +260,7 @@ export default function PriceChangesPage() {
               <Clock size={18} className="text-cyan-400 shrink-0" />
               <div className="text-xs">
                 <span className="text-slate-400 block font-semibold">JADWAL UPDATE FPL:</span>
-                <span className="text-white font-bold">Setiap Hari Pukul 06.00 WIB</span>
+                <span className="text-white font-bold">Setiap Hari Pukul 07.10 WIB</span>
               </div>
             </div>
             <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700 flex items-center gap-3">
