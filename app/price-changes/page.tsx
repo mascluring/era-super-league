@@ -80,7 +80,10 @@ export default function PriceChangesPage() {
     setLoading(true);
     setError('');
     try {
-      const url = date ? `/api/price-changes?date=${encodeURIComponent(date)}` : '/api/price-changes';
+      const params = new URLSearchParams();
+      if (date) params.set('date', date);
+      params.set('_t', String(Date.now()));
+      const url = `/api/price-changes?${params.toString()}`;
       const res = await fetch(url, { cache: 'no-store' });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) throw new Error(json?.error || `Gagal memuat data (${res.status})`);
@@ -200,6 +203,9 @@ export default function PriceChangesPage() {
               {data?.latestDate && (
                 <span className="block text-xs text-cyan-300 font-semibold mt-1">
                   Update terakhir tercatat: {formatReadableDate(data.latestDate)}
+                  {data.latestCounts
+                    ? ` (${data.latestCounts.risers} naik, ${data.latestCounts.fallers} turun)`
+                    : ''}
                 </span>
               )}
             </p>
@@ -212,6 +218,16 @@ export default function PriceChangesPage() {
               >
                 {syncing ? <RefreshCw size={14} className="spin" /> : <Send size={14} />}
                 {syncing ? 'Menyinkronkan...' : 'Sync FPL & Kirim Email'}
+              </button>
+              <button
+                type="button"
+                onClick={() => loadData(dateFilter)}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 transition-colors disabled:opacity-60 cursor-pointer"
+                title="Muat ulang data terbaru dari Supabase tanpa mengirim email"
+              >
+                <RefreshCw size={14} className={loading ? 'spin' : ''} />
+                Refresh
               </button>
               <button
                 type="button"

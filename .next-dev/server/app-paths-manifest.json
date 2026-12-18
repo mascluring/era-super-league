@@ -1,3 +1,4 @@
 {
+  "/api/price-changes/route": "app/api/price-changes/route.js",
   "/price-changes/page": "app/price-changes/page.js"
 }

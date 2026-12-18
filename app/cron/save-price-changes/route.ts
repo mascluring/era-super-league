@@ -16,18 +16,27 @@ function isAuthorizedCron(request: Request): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
 export async function GET(request: Request) {
   try {
     if (!isAuthorizedCron(request)) {
-      return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+      return NextResponse.json(
+        { ok: false, error: 'Unauthorized' },
+        { status: 401, headers: NO_CACHE_HEADERS }
+      );
     }
 
     const result = await syncPriceChangesAndNotify({ sendTodayIfAlreadySaved: false });
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: NO_CACHE_HEADERS });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Gagal menyimpan snapshot perubahan harga' },
-      { status: 500 }
+      { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
 }

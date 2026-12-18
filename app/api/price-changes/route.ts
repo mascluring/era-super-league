@@ -4,6 +4,12 @@ import { createClient } from '@supabase/supabase-js';
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
 function getSupabase() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -15,7 +21,14 @@ function getSupabase() {
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const dateFilter = searchParams.get('date');
+    const dateFilter = searchParams.get('date')?.trim() || '';
+    if (dateFilter && !/^\d{4}-\d{2}-\d{2}$/.test(dateFilter)) {
+      return NextResponse.json(
+        { ok: false, error: 'Format tanggal tidak valid (gunakan YYYY-MM-DD).' },
+        { status: 400, headers: NO_CACHE_HEADERS }
+      );
+    }
+
     const supabase = getSupabase();
 
     let query = supabase
@@ -26,10 +39,6 @@ export async function GET(request: Request) {
 
     if (dateFilter) {
       query = query.eq('change_date', dateFilter);
-    } else {
-      // If no date, maybe we just want the latest? 
-      // The current implementation loads all of them and they get displayed.
-      // Let's stick with the current behavior if no date.
     }
 
     const { data: priceChanges, error } = await query;
@@ -39,6 +48,8 @@ export async function GET(request: Request) {
     const risers: any[] = [];
     const fallers: any[] = [];
     let latestDate: string | null = null;
+    let latestRisers = 0;
+    let latestFallers = 0;
 
     (priceChanges || []).forEach((item: any) => {
       if (!latestDate && item.change_date) {
@@ -65,23 +76,33 @@ export async function GET(request: Request) {
         rawDate: item.change_date,
       };
 
-      if (item.change_type === 'Riser' || item.price_change > 0) {
+      const isRiser = item.change_type === 'Riser' || item.price_change > 0;
+      if (isRiser) {
         risers.push(playerData);
+        if (item.change_date === latestDate) latestRisers++;
       } else {
         fallers.push(playerData);
+        if (item.change_date === latestDate) latestFallers++;
       }
     });
 
     const todayWib = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().split('T')[0];
 
-    return NextResponse.json({
-      ok: true,
-      latestDate,
-      todayWib,
-      risers,
-      fallers,
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        latestDate,
+        latestCounts: latestDate ? { risers: latestRisers, fallers: latestFallers } : null,
+        todayWib,
+        risers,
+        fallers,
+      },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: err?.message },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }
