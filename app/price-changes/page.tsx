@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, RefreshCw, TrendingUp, TrendingDown, DollarSign, Clock, AlertCircle, Calendar, Mail, Send, CheckCircle2, Copy, Check } from 'lucide-react';
 
 const getTeamShirtUrl = (shortName: string) => {
@@ -75,27 +75,70 @@ export default function PriceChangesPage() {
   const [error, setError] = useState('');
   const [syncMessage, setSyncMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dateFilter, setDateFilter] = useState('');
+  const dateFilterRef = useRef('');
+  const requestIdRef = useRef(0);
 
-  const loadData = async (date?: string) => {
-    setLoading(true);
-    setError('');
+  useEffect(() => {
+    dateFilterRef.current = dateFilter;
+  }, [dateFilter]);
+
+  const loadData = useCallback(async (date?: string, options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    const requestId = ++requestIdRef.current;
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const params = new URLSearchParams();
       if (date) params.set('date', date);
       params.set('_t', String(Date.now()));
       const url = `/api/price-changes?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
+        },
+      });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) throw new Error(json?.error || `Gagal memuat data (${res.status})`);
-      setData(json);
+      if (requestId === requestIdRef.current) {
+        setData(json);
+        if (silent) setError('');
+      }
     } catch (err: any) {
-      setError(err?.message || 'Gagal memuat data');
+      if (!silent && requestId === requestIdRef.current) {
+        setError(err?.message || 'Gagal memuat data');
+      }
     } finally {
-      setLoading(false);
+      if (!silent && requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => {
+    loadData('');
+  }, [loadData]);
+
+  useEffect(() => {
+    const refreshSilently = () => {
+      if (document.visibilityState === 'visible') {
+        loadData(dateFilterRef.current, { silent: true });
+      }
+    };
+
+    const intervalId = window.setInterval(refreshSilently, 60_000);
+    window.addEventListener('focus', refreshSilently);
+    document.addEventListener('visibilitychange', refreshSilently);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshSilently);
+      document.removeEventListener('visibilitychange', refreshSilently);
+    };
+  }, [loadData]);
 
   const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const date = e.target.value;

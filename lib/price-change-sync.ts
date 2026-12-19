@@ -6,6 +6,15 @@ import {
   type PriceChangeRecord,
 } from '@/lib/price-change-email';
 
+const noCacheFetch: typeof fetch = (input, init) => {
+  const headers = new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined)
+  );
+  headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  headers.set('Pragma', 'no-cache');
+  return fetch(input, { ...init, cache: 'no-store', headers });
+};
+
 function getSupabaseAdmin() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey =
@@ -14,7 +23,10 @@ function getSupabaseAdmin() {
   if (!supabaseKey) {
     throw new Error('SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY environment variable is required');
   }
-  return createClient(supabaseUrl, supabaseKey);
+  return createClient(supabaseUrl, supabaseKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: noCacheFetch },
+  });
 }
 
 export function getTodayWibDateStr(): string {

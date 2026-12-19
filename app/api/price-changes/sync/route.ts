@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
+import { unstable_noStore as noStore } from 'next/cache';
 import { syncPriceChangesAndNotify } from '@/lib/price-change-sync';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const fetchCache = 'force-no-store';
 export const runtime = 'nodejs';
 
 const NO_CACHE_HEADERS = {
@@ -11,6 +14,7 @@ const NO_CACHE_HEADERS = {
 };
 
 export async function POST() {
+  noStore();
   try {
     const result = await syncPriceChangesAndNotify({ sendTodayIfAlreadySaved: true });
     return NextResponse.json(
