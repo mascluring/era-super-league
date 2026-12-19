@@ -62,56 +62,81 @@ export async function syncPriceChangesAndNotify(options?: {
     const elements = boot?.elements || [];
     const teamsMap = new Map<number, any>((boot?.teams || []).map((t: any) => [t.id, t]));
 
-    const candidates = elements.filter(
-      (el: any) => el.cost_change_event !== 0 || el.cost_change_event_fall > 0
-    );
-    const playerIds = candidates.map((el: any) => el.id);
+    const candidates = elements.filter((el: any) => el && typeof el.id === 'number');
 
-    if (playerIds.length > 0) {
-      const { data: lastChanges, error: lastChangesError } = await supabase
-        .from('price_changes')
-        .select('player_id, now_cost, change_type, change_date')
-        .in('player_id', playerIds)
-        .order('change_date', { ascending: false })
-        .order('id', { ascending: false });
-
-      if (lastChangesError) {
-        throw new Error(`Database Error: ${lastChangesError.message}`);
-      }
-
+    if (candidates.length > 0) {
+      const PAGE_SIZE = 1000;
+      const MAX_PAGES = 20;
       const lastChangesMap = new Map<
         number,
         { now_cost: number; change_type: string; change_date: string }
       >();
-      lastChanges?.forEach((row: any) => {
-        if (!lastChangesMap.has(row.player_id)) {
-          lastChangesMap.set(row.player_id, {
-            now_cost: Number(row.now_cost),
-            change_type: row.change_type,
-            change_date: row.change_date,
-          });
+
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const from = page * PAGE_SIZE;
+        const to = from + PAGE_SIZE - 1;
+        const { data: batch, error: lastChangesError } = await supabase
+          .from('price_changes')
+          .select('player_id, now_cost, change_type, change_date')
+          .order('change_date', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to);
+
+        if (lastChangesError) {
+          throw new Error(`Database Error: ${lastChangesError.message}`);
         }
-      });
+
+        if (!batch || batch.length === 0) break;
+
+        batch.forEach((row: any) => {
+          if (!lastChangesMap.has(row.player_id)) {
+            lastChangesMap.set(row.player_id, {
+              now_cost: Number(row.now_cost),
+              change_type: row.change_type,
+              change_date: row.change_date,
+            });
+          }
+        });
+
+        if (batch.length < PAGE_SIZE) break;
+      }
+
+      const todayMs = new Date(`${dateStr}T00:00:00Z`).getTime();
+      const RECENT_CANCEL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
       candidates.forEach((el: any) => {
         const costChange = el.cost_change_event || 0;
         const costChangeFall = el.cost_change_event_fall || 0;
+        const hasEventChange = costChange !== 0 || costChangeFall > 0;
         const nowCost = Number((el.now_cost / 10).toFixed(1));
         const team = teamsMap.get(el.team) || {};
-        const isRiser = costChange > 0;
-        const changeType = isRiser ? 'Riser' : 'Faller';
-
         const lastRecord = lastChangesMap.get(el.id);
         const alreadySavedToday = lastRecord?.change_date === dateStr;
-        const shouldInsert =
-          !alreadySavedToday &&
-          (!lastRecord || lastRecord.now_cost !== nowCost || lastRecord.change_type !== changeType);
 
-        if (shouldInsert) {
-          const priceChangeVal = isRiser
+        if (alreadySavedToday) return;
+
+        let priceChangeVal: number | null = null;
+        let changeType: 'Riser' | 'Faller' | null = null;
+
+        if (lastRecord) {
+          const diff = Number((nowCost - lastRecord.now_cost).toFixed(1));
+          const lastMs = new Date(`${lastRecord.change_date}T00:00:00Z`).getTime();
+          const isRecentRecord =
+            !Number.isNaN(lastMs) && todayMs - lastMs >= 0 && todayMs - lastMs <= RECENT_CANCEL_WINDOW_MS;
+
+          if (diff !== 0 && (hasEventChange || isRecentRecord)) {
+            priceChangeVal = diff;
+            changeType = diff > 0 ? 'Riser' : 'Faller';
+          }
+        } else if (hasEventChange) {
+          const isRiser = costChange > 0;
+          changeType = isRiser ? 'Riser' : 'Faller';
+          priceChangeVal = isRiser
             ? Number((costChange * 0.1).toFixed(1))
             : -Number((Math.abs(costChangeFall || costChange) * 0.1).toFixed(1));
+        }
 
+        if (changeType && priceChangeVal !== null && priceChangeVal !== 0) {
           recordsToInsert.push({
             player_id: el.id,
             web_name: el.web_name,
